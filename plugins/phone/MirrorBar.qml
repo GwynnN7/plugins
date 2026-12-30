@@ -23,6 +23,12 @@ Variants {
     id: root
 
     property bool rulesApplied
+    // The device whose window is being dragged by its strip, and where it is being taken to. That is where
+    // the strips go by until Hyprland reports the window there, so the two move as one
+    property string dragged
+    property var target: null
+    // The screen that window was last given to
+    property string owner
 
     // A mirrored phone is not a document to tile. This has to be in place before the
     // window opens: one that is tiled first and floated afterwards keeps the tile's shape, and
@@ -34,10 +40,7 @@ Variants {
             return;
         root.rulesApplied = true;
 
-        // The strip stays on the workspace of the window it rides on, and a layer
-        // unmaps with an animation of its own - one that reads as the strip being taken away
-        // rather than as something that was never on this workspace, so it gets none
-        Hypr.extras.batchMessage([`eval hl.window_rule({ match = { class = "scrcpy" }, float = true })`, `eval hl.layer_rule({ match = { namespace = "mirror-bar" }, no_anim = true })`]);
+        Hypr.extras.batchMessage([`eval hl.window_rule({ match = { class = "scrcpy" }, float = true })`]);
     }
 
     // The scrcpy window of a session, if it is up
@@ -86,6 +89,9 @@ Variants {
 
         // The device mirrored on this screen, if any
         readonly property string deviceId: {
+            // Held on to until it is let go of, also once it is on another screen
+            if (win.holding)
+                return root.dragged;
             for (const id of Object.keys(Scrcpy.sessions)) {
                 const client = root.windowFor(id);
                 if (client && client.monitor?.name === win.screen.name)
@@ -105,25 +111,28 @@ Variants {
         property bool expanded
         readonly property bool touches: Scrcpy.touches[win.deviceId] === true
 
-        // The window's place in the layout, as Hyprland reports it
-        readonly property var place: win.ipc?.at ?? []
+        // Whether it is this strip that has hold of the window
+        property bool holding
+
+        // The window's place in the layout
+        readonly property var place: (root.dragged !== "" && root.dragged === win.deviceId ? root.target : null) ?? win.ipc?.at ?? []
         readonly property var extent: win.ipc?.size ?? []
 
         readonly property real clientX: (win.place[0] ?? 0) - (win.monitor?.x ?? 0)
         readonly property real clientY: (win.place[1] ?? 0) - (win.monitor?.y ?? 0)
         readonly property real clientW: win.extent[0] ?? 0
 
-        // What the screen has left once the bar and anything else have taken theirs. Hyprland
-        // reports that in the order top, right, bottom, left
+        // What the screen has left once the bar and anything else have taken theirs, in the layout's own
+        // measure. Hyprland reports that in the order left, top, right, bottom
         readonly property var reserved: win.monitor?.reserved ?? []
-        readonly property real usableW: (win.monitor?.width ?? 0) - (win.reserved[1] ?? 0) - (win.reserved[3] ?? 0)
-        readonly property real usableH: (win.monitor?.height ?? 0) - (win.reserved[0] ?? 0) - (win.reserved[2] ?? 0)
+        readonly property real usableW: win.width - (win.reserved[0] ?? 0) - (win.reserved[2] ?? 0)
+        readonly property real usableH: win.height - (win.reserved[1] ?? 0) - (win.reserved[3] ?? 0)
 
-        // Centred over the window, sitting on its top edge when there is room above it, and just
-        // inside that edge when the window is against the top of the screen
+        // Centred over the window, sitting on its top edge, and sliding in over it as that nears the top
+        // of the screen
         readonly property real gap: contentItem.Tokens.padding.small
-        readonly property real barX: win.heldX >= 0 ? win.heldX : Math.round(Math.max(0, win.clientX + (win.clientW - win.width) / 2))
-        readonly property real barY: win.heldY >= 0 ? win.heldY : Math.round(Math.max(0, win.clientY - win.height - win.gap >= 0 ? win.clientY - win.height - win.gap : win.clientY + win.gap))
+        readonly property real barX: Math.round(Math.max(0, Math.min(win.width - strip.width, win.clientX + (win.clientW - strip.width) / 2)))
+        readonly property real barY: Math.round(Math.max(win.gap, Math.min(win.height - strip.height, win.clientY - strip.height - win.gap)))
 
         // Whether the window is on the workspace this screen is showing. A layer surface belongs to
         // a screen rather than to a workspace, so without this the strip would hang there after the
@@ -140,11 +149,6 @@ Variants {
         // Whether the window has been brought to the size it opens at, which is done once: one
         // sized by hand afterwards is left as it is
         property bool fitted
-        // Where the strip stands while its grip drags the window, and for the moment after that in
-        // which the compositor has not said where the window ended up. -1 while it is free to follow
-        property real heldX: -1
-        property real heldY: -1
-
         // Turning the phone turns the video, and the window keeps the shape it was
         // given - so its sides trade places, which keeps it exactly the size it was rather than
         // making a landscape window as tall as the portrait one it replaced. A window that would
@@ -233,27 +237,36 @@ Variants {
             Qt.callLater(() => Hyprland.refreshToplevels());
         }
 
-        // Moves the window to a place in the layout, in the layout's own coordinates
+        // Moves the window to a place in the layout, in the layout's own coordinates. One that is mostly on
+        // another screen by then is given to that one, which is not done for it: it would be out of sight
         function moveTo(x: real, y: real): void {
             if (!win.client)
                 return;
 
+            const midX = x + win.clientW / 2;
+            const midY = y + (win.extent[1] ?? 0) / 2;
+            const over = Quickshell.screens.find(s => midX >= s.x && midX < s.x + s.width && midY >= s.y && midY < s.y + s.height);
+            if (over && over.name !== root.owner) {
+                root.owner = over.name;
+                Hypr.dispatch(`hl.dsp.window.move({ window = "address:0x${win.client.address}", monitor = "${over.name}" })`);
+            }
+
             Hypr.dispatch(`hl.dsp.window.move({ window = "address:0x${win.client.address}", x = ${x}, y = ${y}, relative = false })`);
         }
 
-        // Hands over the place a drag ended at, and keeps the strip where the window went rather
-        // than at the place it was left
-        function finishDrag(target: var, originX: real, originY: real): void {
-            if (!target)
-                return;
-
-            win.moveTo(target[0], target[1]);
-            win.heldX = Math.max(0, win.heldX + target[0] - originX);
-                        win.heldY = Math.max(0, win.heldY + target[1] - originY);
-            Hyprland.refreshToplevels();
+        function setAnimated(on: bool): void {
+            if (win.client)
+                Hypr.dispatch(`hl.dsp.window.set_prop({ window = "address:0x${win.client.address}", prop = "no_anim", value = "${on ? 0 : 1}" })`);
         }
 
-
+        // The strip goes back to following the window
+        function release(): void {
+            holdRelease.stop();
+            win.setAnimated(true);
+            win.holding = false;
+            root.dragged = "";
+            root.target = null;
+        }
 
         // A window that the class rule did not catch (scrcpy reports its own app id on some
         // builds) is floated as soon as it is found instead, which at least keeps it out of the
@@ -267,6 +280,12 @@ Variants {
             Qt.callLater(() => win.fitToFrame());
         }
         onExtentChanged: win.keepShape()
+        onIpcChanged: {
+            // Arrived where a drag that is over took it
+            const at = win.ipc?.at;
+            if (holdRelease.running && at && root.target && Math.abs(at[0] - root.target[0]) <= 1 && Math.abs(at[1] - root.target[1]) <= 1)
+                win.release();
+        }
         onDeviceIdChanged: {
             win.fitted = false;
             win.seen = [];
@@ -275,14 +294,21 @@ Variants {
 
         screen: modelData
         name: "mirror-bar"
+        // It leaves with its window when the workspace is switched, rather than fading after it
+        animType: StyledWindow.NoAnim
 
-        visible: win.deviceId !== "" && win.client !== null && Scrcpy.isRunning(win.deviceId) && win.onActiveWorkspace
-        implicitWidth: rows.implicitWidth + contentItem.Tokens.padding.medium * 2
-        implicitHeight: rows.implicitHeight + contentItem.Tokens.padding.extraSmall * 2
-        margins.left: win.barX
-        margins.top: win.barY
+        visible: win.deviceId !== "" && win.client !== null && Scrcpy.isRunning(win.deviceId) && (win.holding || win.onActiveWorkspace)
+
+        // The whole screen, with the strip moving about inside it and everything else let through. A
+        // surface the size of the strip would have to move itself, and the pointer, which is measured from
+        // it, would seem to move along
         anchors.top: true
+        anchors.bottom: true
         anchors.left: true
+        anchors.right: true
+        mask: Region {
+            item: strip
+        }
 
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.exclusionMode: ExclusionMode.Ignore
@@ -302,16 +328,12 @@ Variants {
             }
         }
 
-        // Gives the window's new place a moment to arrive before the strip goes back to following
-        // it, so it does not flash back to where the window used to be
+        // For a window that did not end up where it was taken to
         Timer {
             id: holdRelease
 
-            interval: 400
-            onTriggered: {
-                win.heldX = -1;
-                win.heldY = -1;
-            }
+            interval: 600
+            onTriggered: win.release()
         }
 
         Connections {
@@ -324,11 +346,75 @@ Variants {
         }
 
         StyledRect {
-            anchors.fill: parent
+            id: strip
+
+            // The other screen's strip has taken over, and this one only has the pointer left
+            opacity: win.holding && root.owner !== win.screen.name ? 0 : 1
+            x: win.barX
+            y: win.barY
+            implicitWidth: rows.implicitWidth + Tokens.padding.medium * 2
+            implicitHeight: rows.implicitHeight + Tokens.padding.extraSmall * 2
             radius: win.expanded ? Tokens.rounding.extraLarge : Tokens.rounding.full
             color: Colours.tPalette.surfaceContainer
             border.width: GlobalConfig.border.thickness
             border.color: Qt.alpha(Colours.palette.outlineVariant, 0.5)
+
+            // Anywhere on the strip that is not a button moves the window
+            MouseArea {
+                id: grip
+
+                // Where on the screen the pointer was when it took hold, and where the window was
+                property point from
+                property var origin: []
+                property bool dirty
+
+                anchors.fill: parent
+                cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+                onPressed: mouse => {
+                    if (!win.client)
+                        return;
+                    holdRelease.stop();
+                    grip.origin = [win.place[0] ?? 0, win.place[1] ?? 0];
+                    grip.from = grip.mapToItem(null, mouse.x, mouse.y);
+                    root.owner = win.client.monitor?.name ?? win.screen.name;
+                    root.target = null;
+                    root.dragged = win.deviceId;
+                    win.holding = true;
+                    // Every step would be eased into, and the window trail behind the pointer
+                    win.setAnimated(false);
+                }
+                onPositionChanged: mouse => {
+                    if (!win.holding || holdRelease.running)
+                        return;
+                    const at = grip.mapToItem(null, mouse.x, mouse.y);
+                    root.target = [Math.round(grip.origin[0] + at.x - grip.from.x), Math.round(grip.origin[1] + at.y - grip.from.y)];
+                    grip.dirty = true;
+                }
+                onReleased: grip.finish()
+                onCanceled: grip.finish()
+
+                function finish(): void {
+                    grip.dirty = false;
+                    if (!root.target) {
+                        win.release();
+                        return;
+                    }
+                    win.moveTo(root.target[0], root.target[1]);
+                    holdRelease.restart();
+                    Hyprland.refreshToplevels();
+                }
+            }
+
+            // Once a frame, however often the pointer reports
+            FrameAnimation {
+                running: grip.dirty
+                onTriggered: {
+                    grip.dirty = false;
+                    if (root.target)
+                        win.moveTo(root.target[0], root.target[1]);
+                }
+            }
 
             ColumnLayout {
                 id: rows
@@ -342,89 +428,10 @@ Variants {
                     Layout.alignment: Qt.AlignHCenter
                     spacing: Tokens.spacing.small
 
-                    // What the strip is holding on to the window by: dragging it moves the window. The
-                    // pointer's own movement is what a move dispatch is given, since a layer surface
-                    // cannot begin an interactive move the way a mouse bind does
-                    Item {
-                        implicitWidth: Math.round(Tokens.padding.small * 2 + gripIcon.implicitWidth)
-                        implicitHeight: Math.round(Tokens.padding.small * 2 + gripIcon.implicitHeight)
-
-                        MaterialIcon {
-                            id: gripIcon
-
-                            anchors.centerIn: parent
-                            text: "drag_indicator"
-                            color: Colours.palette.outline
-                            fontStyle: Tokens.font.icon.small
-                        }
-
-                        MouseArea {
-                            id: grip
-
-                            // Where the pointer and the window were when it was taken hold of, and
-                            // where the window is being taken to. The strip stands still for the length
-                            // of the drag: the pointer is measured against it, so a strip that went with
-                            // the window would carry the pointer's own movement along with it and the
-                            // drag would cancel itself out
-                            property real pressX
-                            property real pressY
-                            property real originX
-                            property real originY
-                            // Where the window is being taken to, and whether that has yet to be handed
-                            // over to the compositor
-                            property var target
-                            property bool dirty
-
-                            anchors.fill: parent
-                            cursorShape: Qt.SizeAllCursor
-
-                            onPressed: mouse => {
-                                grip.pressX = mouse.x;
-                                grip.pressY = mouse.y;
-                                grip.originX = win.place[0] ?? 0;
-                                grip.originY = win.place[1] ?? 0;
-                                win.heldX = win.barX;
-                                win.heldY = win.barY;
-                            }
-
-                            onPositionChanged: mouse => {
-                                if (!grip.pressed || !win.client)
-                                    return;
-
-                                grip.target = [Math.round(grip.originX + mouse.x - grip.pressX), Math.round(grip.originY + mouse.y - grip.pressY)];
-                                grip.dirty = true;
-                            }
-
-                            onReleased: {
-                                win.finishDrag(grip.target, grip.originX, grip.originY);
-                                grip.target = null;
-                                grip.dirty = false;
-                                holdRelease.restart();
-                            }
-                            onCanceled: {
-                                grip.target = null;
-                                grip.dirty = false;
-                                win.heldX = -1;
-                                win.heldY = -1;
-                                Hyprland.refreshToplevels();
-                            }
-                        }
-
-                        // Every move is a round trip to the compositor and an event back out of it, and
-                        // a pointer reports faster than a screen redraws, so the latest place is kept
-                        // and handed over on a short timer rather than on every report
-                        Timer {
-                            id: dragDispatch
-
-                            interval: 16
-                            repeat: true
-                            running: grip.dirty
-                            onTriggered: {
-                                grip.dirty = false;
-                                if (grip.target)
-                                    win.moveTo(grip.target[0], grip.target[1]);
-                            }
-                        }
+                    MaterialIcon {
+                        text: "drag_indicator"
+                        color: Colours.palette.outline
+                        fontStyle: Tokens.font.icon.small
                     }
 
                     StyledRect {

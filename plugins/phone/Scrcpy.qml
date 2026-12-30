@@ -355,9 +355,11 @@ Singleton {
         if (!monitor?.height)
             return 0;
 
-        // Hyprland reports what the bar and anything else reserve as top, right, bottom, left
+        // Hyprland reports what the bar and anything else reserve as left, top, right, bottom, and the
+        // size before scaling, on its side for a monitor that is turned
         const reserved = monitor.reserved ?? [];
-        const usable = monitor.height - (reserved[0] ?? 0) - (reserved[2] ?? 0);
+        const height = (monitor.transform % 2 === 1 ? monitor.width : monitor.height) / (monitor.scale || 1);
+        const usable = height - (reserved[1] ?? 0) - (reserved[3] ?? 0);
         return Math.round(usable * root.heightFraction);
     }
 
