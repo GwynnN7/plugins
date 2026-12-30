@@ -13,5 +13,9 @@ PluginSettings {
 
         // Whether the card in the utilities panel hides while no phone is in reach
         property bool autoHide: false
+        // Whether the phone is offered a few things to run on this computer (PhoneCommands.qml), and the
+        // phones that have been given them, so they can be taken back
+        property bool quickCommands: false
+        property list<string> commandDevices: []
     }
 }
