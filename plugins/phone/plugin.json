@@ -6,8 +6,8 @@
     "icon": "smartphone",
     "tint": "#90caf9",
     "category": "tools",
-    "summary": "Send files to and browse an Android phone over KDE Connect",
-    "description": "Adds a phone card to the utilities panel: send files, browse the phone's storage and mirror its screen. The phone needs the KDE Connect app, paired with this computer.",
+    "summary": "Send files to, browse and mirror an Android phone over KDE Connect",
+    "description": "Adds a phone card to the utilities panel: send files, browse the phone's storage, mirror its screen, open its apps in a window or use it as a second display. The phone needs the KDE Connect app, paired with this computer.",
     "features": [
         "Utilities card",
         "Send and browse files",
@@ -20,6 +20,8 @@
         "card": "Card.qml",
         "panel": "Panel.qml",
         "batteries": "Batteries.qml",
+        "launcher": "Launcher.qml",
+        "share": "Share.qml",
         "widget": "Widget.qml"
     }
 }
