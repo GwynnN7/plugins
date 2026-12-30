@@ -22,7 +22,7 @@ The folder's name is the plugin's id: small letters, numbers and dashes, and the
 | Key | |
 |---|---|
 | `id` | The folder's name |
-| `api` | The plugin API it is written for, now `3`. A shell that is too old for it does not start it, so use the lowest that will do: `3` for a dashboard tab, `2` for an action, activity, sidebar tab or widget, `1` without any of those |
+| `api` | The plugin API it is written for, now `4`. A shell that is too old for it does not start it, so use the lowest that will do: `4` for a share target the plugin cannot do without, `3` for a dashboard tab, `2` for an action, activity, sidebar tab or widget, `1` without any of those |
 | `name`, `author`, `summary`, `description` | What the store shows |
 | `icon` | A [Material Symbols](https://fonts.google.com/icons) name |
 | `tint` | The card's colour, as `#rrggbb` |
@@ -152,6 +152,13 @@ These hand the shell something rather than adding anything of their own:
 - `"batteries"`: `devices`, as `[{ name, detail, icon, value, charging }]` with `value` from 0 to 1, for the
   batteries widget
 - `"player"`: `player`, an object with everything in the shell's `services/Music.qml`. See `plugins/music`
+
+### Somewhere to send files
+
+`"share"` adds a button to the screenshot preview and the drop shelf for each place a file can be sent to.
+It has `targets`, as `[{ id, name, icon, send(urls) }]`, where `urls` is a list of `file://` addresses, never of
+folders. Saying whether it worked is up to the plugin. A shell older than `api` `4` leaves the buttons out and
+runs the rest. See `plugins/phone/Share.qml`.
 
 ### A launcher command
 

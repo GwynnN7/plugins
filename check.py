@@ -11,7 +11,7 @@ TEXT = ("name", "author", "icon", "tint", "category", "summary", "description")
 CATEGORIES = {"media", "tools", "system", "fun", "festive"}
 SLOTS = {"background", "desktop", "overlay", "frame", "settingsWindow", "festiveBanner", "launcher",
          "action", "activity", "sidebar", "widget", "card", "panel", "page", "mediaPanel", "dashboardTab",
-         "audio", "batteries", "player"}
+         "audio", "batteries", "player", "share"}
 KNOWN = {"id", "api", "features", "usage", "service", "settings", "provides", *TEXT}
 
 
