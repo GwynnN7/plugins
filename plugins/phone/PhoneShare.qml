@@ -204,7 +204,7 @@ StyledRect {
                 property string shareResult
                 // Shown under the row for a few seconds after mirroring fails
                 property string mirrorError
-                // Whether to start once pairing finishes, and what: "mirror" or "desktop"
+                // Whether to start once pairing finishes, and what: "mirror", "desktop" or "display"
                 property bool pendingStart
                 property string pendingMode: "mirror"
 
@@ -217,7 +217,10 @@ StyledRect {
                     mirrorError = "";
                     pendingMode = mode;
                     pendingStart = true;
-                    Scrcpy.start(deviceId, mode === "desktop");
+                    if (mode === "display")
+                        SecondScreen.start(deviceId);
+                    else
+                        Scrcpy.start(deviceId, mode === "desktop");
                 }
 
                 Layout.fillWidth: true
@@ -267,7 +270,7 @@ StyledRect {
 
                     function onPairingChanged(): void {
                         // Pairing finished and connected, so start what was asked for
-                        if (!Scrcpy.pairing && device.pendingStart && Scrcpy.hasLink(device.deviceId) && !Scrcpy.isRunning(device.deviceId))
+                        if (!Scrcpy.pairing && device.pendingStart && Scrcpy.hasLink(device.deviceId) && (device.pendingMode === "display" || !Scrcpy.isRunning(device.deviceId)))
                             device.begin(device.pendingMode);
                     }
 
@@ -277,6 +280,15 @@ StyledRect {
                     }
 
                     target: Scrcpy
+                }
+
+                Connections {
+                    function onDeviceIdChanged(): void {
+                        if (SecondScreen.isRunning(device.deviceId))
+                            device.pendingStart = false;
+                    }
+
+                    target: SecondScreen
                 }
 
                 Timer {
@@ -417,6 +429,8 @@ StyledRect {
                         text: {
                             if (device.mirrorError)
                                 return device.mirrorError;
+                            if (SecondScreen.isRunning(device.deviceId))
+                                return SecondScreen.ready ? Tr.tr("In use as a display") : Tr.tr("Setting up the display…");
                             if (device.mirroring)
                                 return Scrcpy.isDesktop(device.deviceId) ? Tr.tr("In desktop mode") : Tr.tr("Mirroring the screen");
                             if (Scrcpy.unauthorizedUsb && device.pendingStart)
@@ -594,6 +608,9 @@ StyledRect {
                         const items = [];
                         if (Scrcpy.available && !device.mirroring)
                             items.push(desktopItem);
+                        // Off until it is turned on in the plugin's settings
+                        if (SecondScreen.isRunning(device.deviceId) || (SecondScreen.available && SecondScreen.deviceId === ""))
+                            items.push(displayItem);
                         return items.concat([mountItem, unpairItem]);
                     }
 
@@ -613,6 +630,22 @@ StyledRect {
                     onClicked: {
                         if (!device.mirrorBusy && !device.pairing)
                             device.begin("desktop");
+                    }
+                }
+
+                MenuItem {
+                    id: displayItem
+
+                    readonly property bool on: SecondScreen.isRunning(device.deviceId)
+
+                    text: on ? Tr.tr("Stop using as a display") : Tr.tr("Use as a display")
+                    icon: on ? "desktop_access_disabled" : "add_to_queue"
+
+                    onClicked: {
+                        if (on)
+                            SecondScreen.stop();
+                        else if (!device.mirrorBusy && !device.pairing)
+                            device.begin("display");
                     }
                 }
 

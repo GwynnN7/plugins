@@ -17,5 +17,9 @@ PluginSettings {
         // phones that have been given them, so they can be taken back
         property bool quickCommands: false
         property list<string> commandDevices: []
+        // Whether a phone can be used as another monitor (SecondScreen.qml), and which side of the
+        // others it goes: "right", "left", "above" or "below"
+        property bool secondScreen: false
+        property string secondScreenSide: "right"
     }
 }
