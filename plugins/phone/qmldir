@@ -1,3 +1,4 @@
 singleton KdeConnect 1.0 KdeConnect.qml
 singleton Scrcpy 1.0 Scrcpy.qml
 singleton PhoneSettings 1.0 PhoneSettings.qml
+singleton PhoneSignal 1.0 PhoneSignal.qml

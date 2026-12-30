@@ -155,7 +155,11 @@ WidgetCard {
                 StyledText {
                     Layout.fillWidth: true
                     elide: Text.ElideRight
-                    text: phone.charging ? Tr.tr("Connected · charging") : Tr.tr("Connected")
+                    text: {
+                        const state = phone.charging ? Tr.tr("Connected · charging") : Tr.tr("Connected");
+                        const network = PhoneSignal.label(phone.device?.id ?? "");
+                        return network ? `${state} · ${network}` : state;
+                    }
                     color: Colours.palette.onSurfaceVariant
                     font: Tokens.font.label.small
                 }

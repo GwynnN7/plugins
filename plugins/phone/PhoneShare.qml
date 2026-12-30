@@ -335,6 +335,23 @@ StyledRect {
                         }
 
                         RowLayout {
+                            visible: PhoneSignal.signals[device.deviceId] !== undefined
+                            spacing: 0
+
+                            MaterialIcon {
+                                text: PhoneSignal.icon(device.deviceId)
+                                color: dropArea.containsDrag ? Colours.palette.onPrimaryContainer : Colours.palette.onSurfaceVariant
+                                fontStyle: Tokens.font.icon.small
+                            }
+
+                            StyledText {
+                                text: PhoneSignal.label(device.deviceId)
+                                color: dropArea.containsDrag ? Colours.palette.onPrimaryContainer : Colours.palette.onSurfaceVariant
+                                font: Tokens.font.body.small
+                            }
+                        }
+
+                        RowLayout {
                             visible: device.batteryCharge >= 0
                             spacing: 0
 
