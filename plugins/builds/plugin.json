@@ -1,7 +1,7 @@
 {
     "id": "builds",
     "api": 2,
-    "name": "Build watcher",
+    "name": "GitHub build watcher",
     "author": "novae",
     "icon": "rocket_launch",
     "tint": "#ffab91",

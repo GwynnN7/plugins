@@ -13,18 +13,18 @@ Browse and install them in *Nexus → Plugins*. Removing one keeps its settings.
 | [Let it snow](plugins/snow) | Snow that falls over the wallpaper and settles on the widgets |
 | [Christmas lights](plugins/lights) | A string of lights around the screen and the settings window |
 | [Drag select](plugins/dragselect) | A selection box to draw across the bare wallpaper |
-| [GPU mode switching](plugins/supergfxctl) | Graphics modes through `supergfxctl`, from the launcher |
+| [supergfxctl integration](plugins/supergfxctl) | Graphics modes through `supergfxctl`, from the launcher |
 | [Shell priority fix](plugins/scheduling) | Stops ananicy treating the shell as a background daemon |
 | [Desktop portals (Wormhole)](plugins/wormhole) | File, screen sharing and permission dialogs that match the shell |
 | [AI search & chat](plugins/ai) | Ask an AI from the launcher, or chat with it in the sidebar |
 | [Music player & library](plugins/music) | Plays your own music from a tab in the sidebar |
 | [System-wide equalizer](plugins/equalizer) | Ten bands for everything you hear |
-| [Phone integration](plugins/phone) | Send files to, browse and mirror an Android phone over KDE Connect |
+| [KDE Connect integration](plugins/phone) | Send files to, browse and mirror an Android phone over KDE Connect |
 | [Screen time](plugins/screentime) | Time in each app and on each website, and what it cost the battery |
-| [Build watcher](plugins/builds) | A GitHub repository's builds in the notch, the taskbar and on the desktop |
+| [GitHub build watcher](plugins/builds) | A GitHub repository's builds in the notch, the taskbar and on the desktop |
 | [QR & barcode scanner](plugins/qrscan) | Reads a code from a part of the screen |
 | [Webcam mirror](plugins/webcam) | A live picture from the camera in a small window |
-| [Login screen](plugins/loginscreen) | Installs the login screen below and keeps it up to date |
+| [SDDM login screen](plugins/loginscreen) | Installs the login screen below and keeps it up to date |
 
 ## Make your own
 
