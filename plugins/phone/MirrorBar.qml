@@ -98,6 +98,11 @@ Variants {
         readonly property var monitor: Hypr.monitorFor(win.screen)?.lastIpcObject ?? null
         readonly property var device: KdeConnect.devices.find(d => d.id === win.deviceId) ?? null
         readonly property var link: Scrcpy.links[win.deviceId] ?? null
+        // A screen of its own rather than the phone's, so what is about the phone's screen is left out
+        readonly property bool desktop: Scrcpy.isDesktop(win.deviceId)
+        readonly property bool recording: Scrcpy.isRecording(win.deviceId)
+        // Whether the second row of buttons is out
+        property bool expanded
         readonly property bool touches: Scrcpy.touches[win.deviceId] === true
 
         // The window's place in the layout, as Hyprland reports it
@@ -168,6 +173,10 @@ Variants {
             const size = Scrcpy.sizeFor(win.deviceId);
             const width = extent[0] ?? 0;
             const height = extent[1] ?? 0;
+            // Desktop mode has a shape of its own, and the phone's screen follows the window there
+            if (win.desktop)
+                return;
+
             // The phone has to have been asked first: the window scrcpy opens on its own is not in
             // the phone's proportions, so sizing from it would keep whatever shape it landed on
             if (win.fitted || !win.client || width <= 0 || height <= 0 || !size || win.usableH <= 0)
@@ -185,6 +194,42 @@ Variants {
                 return;
 
             Hypr.dispatch(`hl.dsp.window.resize({ window = "address:0x${win.client.address}", x = ${targetW}, y = ${targetH}, relative = false })`);
+            Qt.callLater(() => Hyprland.refreshToplevels());
+        }
+
+        // The size the window was last seen at, which says what side of it was pulled at
+        property var seen: []
+
+        // Keeps the window in the phone's shape when it is resized, since scrcpy fills what is left over
+        // with bars. The compositor sees to that itself for the mouse (see onClientChanged), but its keys
+        // move one side at a time, so the other one is brought along here. The phone may have been turned
+        // by hand, so the shape to keep is whichever way round is nearer to what is there.
+        function keepShape(): void {
+            const width = win.extent[0] ?? 0;
+            const height = win.extent[1] ?? 0;
+            const [oldWidth, oldHeight] = win.seen;
+            const size = Scrcpy.sizeFor(win.deviceId);
+            if (!win.fitted || win.desktop || !win.client || !size || width <= 0 || height <= 0)
+                return;
+            // Only the once for each size, so one the window cannot take is not asked for over and over
+            if (width === oldWidth && height === oldHeight)
+                return;
+            win.seen = [width, height];
+            if (!oldWidth || !win.ipc.floating || win.ipc.fullscreen > 0 || win.usableH <= 0)
+                return;
+
+            const upright = size.width / size.height;
+            const off = ratio => Math.abs(Math.log(oldWidth / oldHeight / ratio));
+            const ratio = off(upright) <= off(1 / upright) ? upright : 1 / upright;
+            // Turned since it was last seen, by scrcpy or the strip's button
+            if (Math.abs(width - height / ratio) <= 2 || Math.abs(width - height * ratio) <= 2)
+                return;
+
+            const byWidth = Math.abs(width / oldWidth - 1) >= Math.abs(height / oldHeight - 1);
+            const wanted = byWidth ? width : height * ratio;
+            const targetW = Math.min(wanted, win.usableW, win.usableH * ratio);
+
+            Hypr.dispatch(`hl.dsp.window.resize({ window = "address:0x${win.client.address}", x = ${Math.round(targetW)}, y = ${Math.round(targetW / ratio)}, relative = false })`);
             Qt.callLater(() => Hyprland.refreshToplevels());
         }
 
@@ -216,16 +261,24 @@ Variants {
         onClientChanged: {
             if (win.client && !win.client.lastIpcObject?.floating)
                 Hypr.dispatch(`hl.dsp.window.float({ window = "address:0x${win.client.address}" })`);
+            // Asked directly, as win.desktop may not have caught up with a window that has just come
+            if (win.client && !Scrcpy.isDesktop(win.deviceId))
+                Hypr.dispatch(`hl.dsp.window.set_prop({ window = "address:0x${win.client.address}", prop = "keep_aspect_ratio", value = "1" })`);
             Qt.callLater(() => win.fitToFrame());
         }
-        onDeviceIdChanged: win.fitted = false
+        onExtentChanged: win.keepShape()
+        onDeviceIdChanged: {
+            win.fitted = false;
+            win.seen = [];
+            win.expanded = false;
+        }
 
         screen: modelData
         name: "mirror-bar"
 
         visible: win.deviceId !== "" && win.client !== null && Scrcpy.isRunning(win.deviceId) && win.onActiveWorkspace
-        implicitWidth: row.implicitWidth + contentItem.Tokens.padding.medium * 2
-        implicitHeight: row.implicitHeight + contentItem.Tokens.padding.extraSmall * 2
+        implicitWidth: rows.implicitWidth + contentItem.Tokens.padding.medium * 2
+        implicitHeight: rows.implicitHeight + contentItem.Tokens.padding.extraSmall * 2
         margins.left: win.barX
         margins.top: win.barY
         anchors.top: true
@@ -237,10 +290,11 @@ Variants {
         surfaceFormat.opaque: false
 
         // A window being dragged or resized is not reported often enough for the strip to follow
-        // it on its own, so ask where it is while there is one to follow
+        // it on its own, so ask where it is while there is one to follow. More often while it is the
+        // window in use, which is the one the keys resize
         Timer {
             running: win.deviceId !== "" && win.client !== null
-            interval: 1000
+            interval: Hypr.activeToplevel === win.client ? 200 : 1000
             repeat: true
             onTriggered: {
                 Hyprland.refreshToplevels();
@@ -271,168 +325,230 @@ Variants {
 
         StyledRect {
             anchors.fill: parent
-            radius: Tokens.rounding.full
+            radius: win.expanded ? Tokens.rounding.extraLarge : Tokens.rounding.full
             color: Colours.tPalette.surfaceContainer
             border.width: GlobalConfig.border.thickness
             border.color: Qt.alpha(Colours.palette.outlineVariant, 0.5)
 
-            RowLayout {
-                id: row
+            ColumnLayout {
+                id: rows
 
                 anchors.centerIn: parent
-                spacing: Tokens.spacing.small
+                spacing: Tokens.spacing.extraSmall
 
-                // What the strip is holding on to the window by: dragging it moves the window. The
-                // pointer's own movement is what a move dispatch is given, since a layer surface
-                // cannot begin an interactive move the way a mouse bind does
-                Item {
-                    implicitWidth: Math.round(Tokens.padding.small * 2 + gripIcon.implicitWidth)
-                    implicitHeight: Math.round(Tokens.padding.small * 2 + gripIcon.implicitHeight)
+                RowLayout {
+                    id: row
 
-                    MaterialIcon {
-                        id: gripIcon
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: Tokens.spacing.small
 
-                        anchors.centerIn: parent
-                        text: "drag_indicator"
-                        color: Colours.palette.outline
-                        fontStyle: Tokens.font.icon.small
-                    }
+                    // What the strip is holding on to the window by: dragging it moves the window. The
+                    // pointer's own movement is what a move dispatch is given, since a layer surface
+                    // cannot begin an interactive move the way a mouse bind does
+                    Item {
+                        implicitWidth: Math.round(Tokens.padding.small * 2 + gripIcon.implicitWidth)
+                        implicitHeight: Math.round(Tokens.padding.small * 2 + gripIcon.implicitHeight)
 
-                    MouseArea {
-                        id: grip
+                        MaterialIcon {
+                            id: gripIcon
 
-                        // Where the pointer and the window were when it was taken hold of, and
-                        // where the window is being taken to. The strip stands still for the length
-                        // of the drag: the pointer is measured against it, so a strip that went with
-                        // the window would carry the pointer's own movement along with it and the
-                        // drag would cancel itself out
-                        property real pressX
-                        property real pressY
-                        property real originX
-                        property real originY
-                        // Where the window is being taken to, and whether that has yet to be handed
-                        // over to the compositor
-                        property var target
-                        property bool dirty
-
-                        anchors.fill: parent
-                        cursorShape: Qt.SizeAllCursor
-
-                        onPressed: mouse => {
-                            grip.pressX = mouse.x;
-                            grip.pressY = mouse.y;
-                            grip.originX = win.place[0] ?? 0;
-                            grip.originY = win.place[1] ?? 0;
-                            win.heldX = win.barX;
-                            win.heldY = win.barY;
+                            anchors.centerIn: parent
+                            text: "drag_indicator"
+                            color: Colours.palette.outline
+                            fontStyle: Tokens.font.icon.small
                         }
 
-                        onPositionChanged: mouse => {
-                            if (!grip.pressed || !win.client)
-                                return;
+                        MouseArea {
+                            id: grip
 
-                            grip.target = [Math.round(grip.originX + mouse.x - grip.pressX), Math.round(grip.originY + mouse.y - grip.pressY)];
-                            grip.dirty = true;
+                            // Where the pointer and the window were when it was taken hold of, and
+                            // where the window is being taken to. The strip stands still for the length
+                            // of the drag: the pointer is measured against it, so a strip that went with
+                            // the window would carry the pointer's own movement along with it and the
+                            // drag would cancel itself out
+                            property real pressX
+                            property real pressY
+                            property real originX
+                            property real originY
+                            // Where the window is being taken to, and whether that has yet to be handed
+                            // over to the compositor
+                            property var target
+                            property bool dirty
+
+                            anchors.fill: parent
+                            cursorShape: Qt.SizeAllCursor
+
+                            onPressed: mouse => {
+                                grip.pressX = mouse.x;
+                                grip.pressY = mouse.y;
+                                grip.originX = win.place[0] ?? 0;
+                                grip.originY = win.place[1] ?? 0;
+                                win.heldX = win.barX;
+                                win.heldY = win.barY;
+                            }
+
+                            onPositionChanged: mouse => {
+                                if (!grip.pressed || !win.client)
+                                    return;
+
+                                grip.target = [Math.round(grip.originX + mouse.x - grip.pressX), Math.round(grip.originY + mouse.y - grip.pressY)];
+                                grip.dirty = true;
+                            }
+
+                            onReleased: {
+                                win.finishDrag(grip.target, grip.originX, grip.originY);
+                                grip.target = null;
+                                grip.dirty = false;
+                                holdRelease.restart();
+                            }
+                            onCanceled: {
+                                grip.target = null;
+                                grip.dirty = false;
+                                win.heldX = -1;
+                                win.heldY = -1;
+                                Hyprland.refreshToplevels();
+                            }
                         }
 
-                        onReleased: {
-                            win.finishDrag(grip.target, grip.originX, grip.originY);
-                            grip.target = null;
-                            grip.dirty = false;
-                            holdRelease.restart();
-                        }
-                        onCanceled: {
-                            grip.target = null;
-                            grip.dirty = false;
-                            win.heldX = -1;
-                            win.heldY = -1;
-                            Hyprland.refreshToplevels();
-                        }
-                    }
+                        // Every move is a round trip to the compositor and an event back out of it, and
+                        // a pointer reports faster than a screen redraws, so the latest place is kept
+                        // and handed over on a short timer rather than on every report
+                        Timer {
+                            id: dragDispatch
 
-                    // Every move is a round trip to the compositor and an event back out of it, and
-                    // a pointer reports faster than a screen redraws, so the latest place is kept
-                    // and handed over on a short timer rather than on every report
-                    Timer {
-                        id: dragDispatch
-
-                        interval: 16
-                        repeat: true
-                        running: grip.dirty
-                        onTriggered: {
-                            grip.dirty = false;
-                            if (grip.target)
-                                win.moveTo(grip.target[0], grip.target[1]);
-                        }
-                    }
-                }
-
-                StyledRect {
-                    implicitWidth: Math.round(Tokens.padding.medium * 2 + phoneIcon.implicitHeight)
-                    implicitHeight: implicitWidth
-                    radius: Tokens.rounding.full
-                    color: Colours.palette.primaryContainer
-
-                    // The window the strip belongs to, brought up when the phone is pressed
-                    StateLayer {
-                        onClicked: {
-                            if (win.client)
-                                Hypr.focusWindow(win.client.address);
+                            interval: 16
+                            repeat: true
+                            running: grip.dirty
+                            onTriggered: {
+                                grip.dirty = false;
+                                if (grip.target)
+                                    win.moveTo(grip.target[0], grip.target[1]);
+                            }
                         }
                     }
 
-                    MaterialIcon {
-                        id: phoneIcon
+                    StyledRect {
+                        implicitWidth: Math.round(Tokens.padding.medium * 2 + phoneIcon.implicitHeight)
+                        implicitHeight: implicitWidth
+                        radius: Tokens.rounding.full
+                        color: Colours.palette.primaryContainer
 
-                        anchors.centerIn: parent
-                        text: "smartphone"
-                        color: Colours.palette.onPrimaryContainer
-                        fontStyle: Tokens.font.icon.small
+                        // The window the strip belongs to, brought up when the phone is pressed
+                        StateLayer {
+                            onClicked: {
+                                if (win.client)
+                                    Hypr.focusWindow(win.client.address);
+                            }
+                        }
+
+                        MaterialIcon {
+                            id: phoneIcon
+
+                            anchors.centerIn: parent
+                            text: "smartphone"
+                            color: Colours.palette.onPrimaryContainer
+                            fontStyle: Tokens.font.icon.small
+                        }
+                    }
+
+                    ColumnLayout {
+                        spacing: 0
+
+                        StyledText {
+                            Layout.maximumWidth: 190
+                            text: win.device?.name ?? ""
+                            font: Tokens.font.body.builders.small.weight(Font.DemiBold).build()
+                            elide: Text.ElideRight
+                        }
+
+                        StyledText {
+                            Layout.maximumWidth: 190
+                            text: win.link ? (win.link.wireless ? "Wi-Fi" : "USB") : ""
+                            color: Colours.palette.onSurfaceVariant
+                            font: Tokens.font.label.small
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    RoundAction {
+                        visible: !win.desktop
+                        icon: "screenshot_monitor"
+                        onClicked: Scrcpy.screenshot(win.deviceId)
+                    }
+
+                    RoundAction {
+                        visible: !win.desktop
+                        icon: "touch_app"
+                        active: win.touches
+                        onClicked: Scrcpy.setTouches(win.deviceId, !win.touches)
+                    }
+
+                    RoundAction {
+                        visible: !win.desktop
+                        icon: "screen_rotation"
+                        fill: Colours.palette.primaryContainer
+                        ink: Colours.palette.onPrimaryContainer
+                        onClicked: Scrcpy.rotate(win.deviceId)
+                    }
+
+                    RoundAction {
+                        icon: win.expanded ? "expand_less" : "expand_more"
+                        active: win.expanded
+                        onClicked: win.expanded = !win.expanded
+                    }
+
+                    RoundAction {
+                        icon: "close"
+                        fill: Colours.palette.error
+                        ink: Colours.palette.onError
+                        onClicked: Scrcpy.stop(win.deviceId)
                     }
                 }
 
-                ColumnLayout {
-                    spacing: 0
+                // The phone's own buttons, by their Android key codes, and recording
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: win.expanded
+                    spacing: Tokens.spacing.small
 
-                    StyledText {
-                        Layout.maximumWidth: 190
-                        text: win.device?.name ?? ""
-                        font: Tokens.font.body.builders.small.weight(Font.DemiBold).build()
-                        elide: Text.ElideRight
+                    RoundAction {
+                        icon: "arrow_back"
+                        onClicked: Scrcpy.pressKey(win.deviceId, 4)
                     }
 
-                    StyledText {
-                        Layout.maximumWidth: 190
-                        text: win.link ? (win.link.wireless ? "Wi-Fi" : "USB") : ""
-                        color: Colours.palette.onSurfaceVariant
-                        font: Tokens.font.label.small
-                        elide: Text.ElideRight
+                    RoundAction {
+                        icon: "home"
+                        onClicked: Scrcpy.pressKey(win.deviceId, 3)
                     }
-                }
 
-                RoundAction {
-                    icon: "screenshot_monitor"
-                    onClicked: Scrcpy.screenshot(win.deviceId)
-                }
+                    RoundAction {
+                        visible: !win.desktop
+                        icon: "overview_key"
+                        onClicked: Scrcpy.pressKey(win.deviceId, 187)
+                    }
 
-                RoundAction {
-                    icon: "touch_app"
-                    active: win.touches
-                    onClicked: Scrcpy.setTouches(win.deviceId, !win.touches)
-                }
+                    RoundAction {
+                        icon: "volume_down"
+                        onClicked: Scrcpy.pressKey(win.deviceId, 25)
+                    }
 
-                RoundAction {
-                    icon: "screen_rotation"
-                    fill: Colours.palette.primaryContainer
-                    ink: Colours.palette.onPrimaryContainer
-                    onClicked: Scrcpy.rotate(win.deviceId)
-                }
+                    RoundAction {
+                        icon: "volume_up"
+                        onClicked: Scrcpy.pressKey(win.deviceId, 24)
+                    }
 
-                RoundAction {
-                    icon: "close"
-                    fill: Colours.palette.error
-                    ink: Colours.palette.onError
-                    onClicked: Scrcpy.stop(win.deviceId)
+                    RoundAction {
+                        visible: !win.desktop
+                        icon: "power_settings_new"
+                        onClicked: Scrcpy.pressKey(win.deviceId, 26)
+                    }
+
+                    RoundAction {
+                        icon: win.recording ? "stop" : "videocam"
+                        fill: win.recording ? Colours.palette.error : Colours.palette.secondaryContainer
+                        ink: win.recording ? Colours.palette.onError : Colours.palette.onSecondaryContainer
+                        onClicked: Scrcpy.toggleRecording(win.deviceId)
+                    }
                 }
             }
         }

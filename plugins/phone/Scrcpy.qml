@@ -16,8 +16,13 @@ Singleton {
 
     // Keyed by KDE Connect device id: { serial, wireless }
     property var links: ({})
-    // Keyed by KDE Connect device id: true while its mirroring window is open
+    // Keyed by KDE Connect device id while its window is open: "mirror" for the phone's own screen, or
+    // "desktop" for a separate one that only exists on this computer
     property var sessions: ({})
+    // The separate screen's number on the phone, keyed by device id, which is where its keys go
+    property var displayIds: ({})
+    // Recordings under way, keyed by device id: { process, name }
+    property var recordings: ({})
     // Keyed by KDE Connect device id: true while connecting or starting
     property var busy: ({})
     // Whether a USB device is waiting for the "Allow USB debugging" prompt
@@ -80,6 +85,14 @@ Singleton {
 
     function isRunning(deviceId: string): bool {
         return sessions[deviceId] !== undefined;
+    }
+
+    function isDesktop(deviceId: string): bool {
+        return sessions[deviceId] === "desktop";
+    }
+
+    function isRecording(deviceId: string): bool {
+        return recordings[deviceId] !== undefined;
     }
 
     function isBusy(deviceId: string): bool {
@@ -348,12 +361,17 @@ Singleton {
         return Math.round(usable * root.heightFraction);
     }
 
-    function start(deviceId: string): void {
+    function start(deviceId: string, desktop = false): void {
         if (!available || isRunning(deviceId) || isBusy(deviceId))
             return;
 
         if (!hasLink(deviceId)) {
-            connect(deviceId, () => start(deviceId));
+            connect(deviceId, () => start(deviceId, desktop));
+            return;
+        }
+
+        if (desktop) {
+            root.spawnDesktop(deviceId);
             return;
         }
 
@@ -387,6 +405,23 @@ Singleton {
         if (size && height > 0)
             args.push("--window-width", String(Math.round(height * size.width / size.height)), "--window-height", String(height));
 
+        root.launch(deviceId, "mirror", args);
+    }
+
+    // Opens a screen of its own for the phone's apps, which takes the size of its window, so the phone
+    // itself stays free for something else. The window opens at the size the screen is given, and scrcpy
+    // refuses to be told one for each
+    function spawnDesktop(deviceId: string): void {
+        const device = KdeConnect.devices.find(d => d.id === deviceId);
+        const monitor = Hypr.focusedMonitor?.lastIpcObject;
+        const scale = monitor?.scale || 1;
+        const width = Math.round((monitor?.width || 1920) / scale * 0.6);
+        const height = Math.round((monitor?.height || 1080) / scale * 0.65);
+
+        root.launch(deviceId, "desktop", ["scrcpy", "--serial", links[deviceId].serial, "--window-title", device?.name ?? "scrcpy", "--window-borderless", `--new-display=${width}x${height}/160`, "--flex-display"]);
+    }
+
+    function launch(deviceId: string, mode: string, args: list<string>): void {
         const proc = sessionComp.createObject(root, {
             deviceId,
             command: args
@@ -397,7 +432,7 @@ Singleton {
         sessionProcesses = nextProcesses;
 
         const nextSessions = Object.assign({}, sessions);
-        nextSessions[deviceId] = true;
+        nextSessions[deviceId] = mode;
         sessions = nextSessions;
 
         proc.running = true;
@@ -631,7 +666,66 @@ Singleton {
         }, 20000);
     }
 
+    // Presses one of the phone's keys, by its Android key code
+    function pressKey(deviceId: string, code: int): void {
+        const link = links[deviceId];
+        if (!link)
+            return;
+
+        const display = displayIds[deviceId];
+        const target = display === undefined ? [] : ["-d", String(display)];
+        run(["adb", "-s", link.serial, "shell", "input", ...target, "keyevent", String(code)], result => {
+            if (result.exitCode !== 0)
+                console.warn(lc, `Could not press key ${code} on ${deviceId}: ${result.error.trim()}`);
+        }, 8000);
+    }
+
+    // Records the phone's screen into the folder the shell's recordings go to, or finishes doing so. A
+    // scrcpy of its own does it, so it carries on when the mirror is closed
+    function toggleRecording(deviceId: string): void {
+        const current = recordings[deviceId];
+        if (current) {
+            // Asked to end, scrcpy finishes the file. An interrupt would do the same, but is ignored by
+            // everything a shell started in the background goes on to start
+            current.process.signal(15);
+            return;
+        }
+
+        const link = links[deviceId];
+        if (!link)
+            return;
+
+        const dir = `${Quickshell.env("XDG_VIDEOS_DIR") || `${Quickshell.env("HOME")}/Videos`}/Recordings`;
+        const name = `phone-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.mp4`;
+        // In desktop mode it is that screen, not the phone's own
+        const display = displayIds[deviceId];
+        const target = display === undefined ? [] : ["--display-id", String(display)];
+        const process = recordComp.createObject(root, {
+            deviceId,
+            name,
+            command: ["sh", "-c", 'mkdir -p "$1" || exit; file=$1/$2; shift 2; exec scrcpy --serial "$0" --no-window --no-control --no-audio-playback --record "$file" "$@"', link.serial, dir, name, ...target]
+        });
+
+        const next = Object.assign({}, recordings);
+        next[deviceId] = {
+            process,
+            name
+        };
+        recordings = next;
+        process.running = true;
+    }
+
+    function endRecording(deviceId: string): void {
+        const next = Object.assign({}, recordings);
+        delete next[deviceId];
+        recordings = next;
+    }
+
     function endSession(deviceId: string): void {
+        const nextDisplays = Object.assign({}, displayIds);
+        delete nextDisplays[deviceId];
+        displayIds = nextDisplays;
+
         const nextProcesses = Object.assign({}, sessionProcesses);
         delete nextProcesses[deviceId];
         sessionProcesses = nextProcesses;
@@ -780,6 +874,17 @@ Singleton {
             // Set when stopped from the shell, which ends scrcpy with a signal
             property bool stopped
 
+            // It says which number the phone gave a screen of its own: "New display: 1920x1080/160 (id=12)"
+            stdout: SplitParser {
+                onRead: line => {
+                    const match = line.match(/New display.*\(id=(\d+)\)/);
+                    if (match)
+                        root.displayIds = Object.assign({}, root.displayIds, {
+                            [session.deviceId]: Number(match[1])
+                        });
+                }
+            }
+
             stderr: StdioCollector {
                 id: sessionError
             }
@@ -796,6 +901,33 @@ Singleton {
                     }
 
                     session.destroy();
+                });
+            }
+        }
+    }
+
+    Component {
+        id: recordComp
+
+        Process {
+            id: recorder
+
+            property string deviceId
+            property string name
+
+            stderr: StdioCollector {
+                id: recordError
+            }
+
+            onExited: code => { // qmllint disable signal-handler-parameters
+                Qt.callLater(() => {
+                    root.endRecording(recorder.deviceId);
+                    const error = (recordError.text ?? "").split("\n").filter(l => l.startsWith("ERROR: ")).pop();
+                    if (code === 0 && !error)
+                        Toaster.toast(Tr.tr("Recording saved"), recorder.name, "videocam", Toast.Success);
+                    else
+                        Toaster.toast(Tr.tr("Couldn't record the phone"), error?.slice(7) ?? "", "error", Toast.Error);
+                    recorder.destroy();
                 });
             }
         }

@@ -204,18 +204,20 @@ StyledRect {
                 property string shareResult
                 // Shown under the row for a few seconds after mirroring fails
                 property string mirrorError
-                // Whether to start mirroring once pairing finishes
+                // Whether to start once pairing finishes, and what: "mirror" or "desktop"
                 property bool pendingStart
+                property string pendingMode: "mirror"
 
                 function cancelPairing(): void {
                     pendingStart = false;
                     Scrcpy.cancelPairing();
                 }
 
-                function startMirroring(): void {
+                function begin(mode: string): void {
                     mirrorError = "";
+                    pendingMode = mode;
                     pendingStart = true;
-                    Scrcpy.start(deviceId);
+                    Scrcpy.start(deviceId, mode === "desktop");
                 }
 
                 Layout.fillWidth: true
@@ -266,7 +268,7 @@ StyledRect {
                     function onPairingChanged(): void {
                         // Pairing finished and connected, so start what was asked for
                         if (!Scrcpy.pairing && device.pendingStart && Scrcpy.hasLink(device.deviceId) && !Scrcpy.isRunning(device.deviceId))
-                            device.startMirroring();
+                            device.begin(device.pendingMode);
                     }
 
                     function onSessionsChanged(): void {
@@ -396,7 +398,7 @@ StyledRect {
                                 if (device.mirroring)
                                     Scrcpy.stop(device.deviceId);
                                 else
-                                    device.startMirroring();
+                                    device.begin("mirror");
                             }
                         }
 
@@ -416,7 +418,7 @@ StyledRect {
                             if (device.mirrorError)
                                 return device.mirrorError;
                             if (device.mirroring)
-                                return Tr.tr("Mirroring the screen");
+                                return Scrcpy.isDesktop(device.deviceId) ? Tr.tr("In desktop mode") : Tr.tr("Mirroring the screen");
                             if (Scrcpy.unauthorizedUsb && device.pendingStart)
                                 return Tr.tr("Allow USB debugging on the phone");
                             return "";
@@ -588,12 +590,29 @@ StyledRect {
                     thisSideY: Menu.Bottom
                     marginY: -Tokens.spacing.small
                     active: null
-                    items: [mountItem, unpairItem]
+                    items: {
+                        const items = [];
+                        if (Scrcpy.available && !device.mirroring)
+                            items.push(desktopItem);
+                        return items.concat([mountItem, unpairItem]);
+                    }
 
                     // Actions, not a choice, so never keep one highlighted
                     onExpandedChanged: {
                         if (!expanded)
                             active = null;
+                    }
+                }
+
+                MenuItem {
+                    id: desktopItem
+
+                    text: Tr.tr("Desktop mode")
+                    icon: "desktop_windows"
+
+                    onClicked: {
+                        if (!device.mirrorBusy && !device.pairing)
+                            device.begin("desktop");
                     }
                 }
 
