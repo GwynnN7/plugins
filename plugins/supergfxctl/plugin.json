@@ -1,7 +1,7 @@
 {
     "id": "supergfxctl",
     "api": 1,
-    "name": "GPU mode switching",
+    "name": "supergfxctl integration",
     "author": "novae",
     "icon": "memory",
     "tint": "#a5d6a7",

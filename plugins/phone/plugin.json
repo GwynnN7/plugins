@@ -1,7 +1,7 @@
 {
     "id": "phone",
     "api": 2,
-    "name": "Phone integration",
+    "name": "KDE Connect integration",
     "author": "novae",
     "icon": "smartphone",
     "tint": "#90caf9",

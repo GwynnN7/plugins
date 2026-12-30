@@ -22,7 +22,7 @@ WidgetCard {
 
     readonly property string note: {
         if (!Builds.enabled)
-            return Tr.tr("Install the build watcher in Settings → Plugins");
+            return Tr.tr("Install the GitHub build watcher in Settings → Plugins");
         if (Builds.repos.length === 0)
             return Tr.tr("No repositories tracked");
         if (Builds.error === "missing")

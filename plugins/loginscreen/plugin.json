@@ -1,7 +1,7 @@
 {
     "id": "loginscreen",
     "api": 1,
-    "name": "Login screen",
+    "name": "SDDM login screen",
     "author": "novae",
     "icon": "login",
     "tint": "#ce93d8",
