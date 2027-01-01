@@ -39,6 +39,7 @@ keeps its settings for next time.
 | [Desktop portals (Wormhole)](plugins/wormhole) | File, screen sharing and permission dialogs that match the shell |
 | [supergfxctl integration](plugins/supergfxctl) | Graphics modes through `supergfxctl`, from the launcher |
 | [Shell priority fix](plugins/scheduling) | Stops ananicy treating the shell as a background daemon |
+| [OpenRGB lighting](plugins/rgb) | Syncs OpenRGB hardware lighting with the shell's colours |
 
 ### Fun and festive
 
